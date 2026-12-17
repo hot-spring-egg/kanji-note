@@ -44,6 +44,17 @@
       width: 100vw;
     }
     
+    /* 書き取りの枠。vh は Android のブラウザでツールバーの分まで含んでしまうので dvh を使い、
+       ボタンなどが画面に収まるよう、高さから残りの部品の分を引いた大きさまでに抑える */
+    .write-box {
+      width: 100%;
+      max-width: min(480px, 54vh);
+      max-width: min(480px, 54dvh, calc(100dvh - 290px));
+    }
+    @media (max-height: 600px) {
+      .write-box { max-width: min(480px, 54dvh, calc(100dvh - 240px)); }
+    }
+
     #root {
       height: 100%;
       width: 100%;
@@ -1437,7 +1448,7 @@
         if (!q) return null;
         const parts = q.s.split(q.k);
         return (
-          <div className="w-full text-center bg-white/80 p-3 sm:p-5 rounded-lg border border-gray-200 shadow-sm my-1 sm:my-2 relative shrink-0">
+          <div className="w-full text-center bg-white/80 p-3 sm:p-5 rounded-lg border border-gray-200 shadow-sm my-1 sm:my-2 [@media(max-height:600px)]:mt-0 [@media(max-height:600px)]:mb-1 relative shrink-0">
             <p className="text-2xl sm:text-4xl font-kyokasho text-bluegrey leading-normal tracking-wide">
               {parts.map((part, index) => (
                 <React.Fragment key={index}>
@@ -2102,7 +2113,7 @@
                 )}
 
                 {(gameState === 'WRITE' || gameState === 'PRACTICE') && questions.length > 0 && (
-                  <div className="w-full h-full flex flex-col items-center justify-between pt-1 sm:pt-2">
+                  <div className="w-full h-full flex flex-col items-center justify-between pt-1 sm:pt-2 [@media(max-height:600px)]:pt-0">
                     <div className="w-full flex justify-between items-center font-rounded text-lg sm:text-xl text-bluegrey/70 mb-1 px-2">
                       <button 
                         onClick={() => {
@@ -2130,8 +2141,7 @@
                     {renderQuestionText('WRITE')}
                     
                     <div 
-                      className="relative rounded-lg aspect-square shadow-sm overflow-hidden bg-white shrink-0 my-2 border border-gray-200" 
-                      style={{ width: '100%', maxWidth: 'min(480px, 54vh)' }}
+                      className="write-box relative rounded-lg aspect-square shadow-sm overflow-hidden bg-white shrink-0 my-2 [@media(max-height:600px)]:my-1 border border-gray-200"
                     >
                       <canvas
                         ref={bgCanvasRef}
