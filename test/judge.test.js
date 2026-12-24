@@ -10,7 +10,7 @@ const px = (v) => v * SIZE;     // 正規化座標 → キャンバス座標
 
 /** 手本モデル（実際の KanjiVG データから作る） */
 const model = {};
-for (const ch of Object.keys(RAW)) model[ch] = K.modelFromKanjiVg(svgText(ch));
+for (const ch of Object.keys(RAW)) model[ch] = K.modelFromKanjiVg(svgText(ch), 109, ch);
 
 // ============================================================
 // SVG の解析
@@ -60,6 +60,41 @@ test('同じ ㇖ でも、はねる画と「おれ」で止める画を形で見
 
 test('「口」の 2 画目の「おれ」を、はねと取り違えない', () => {
   assert.strictEqual(model['口'].strokes[1].ending, 'tome');
+});
+
+test('「比」の 2 画目（㇙）は、はね・はらいのどちらで書いてもよい', () => {
+  assert.strictEqual(model['比'].strokes[1].ending, 'hane');
+  assert.strictEqual(model['比'].strokes[1].endingAlt, 'harai');
+});
+
+/** 手本の画をそのまま、縦横の比を変えて（縦長・横長に）書いた筆跡を作る */
+function writeLikeModel(ch, sx, sy) {
+  return RAW[ch].map(([, d], i) => {
+    const pts = K.parsePath(d).map(p => [px(0.5 + (p.x / 109 - 0.5) * sx), px(0.5 + (p.y / 109 - 0.5) * sy)]);
+    const e = model[ch].strokes[i].ending;
+    // とめは末尾をゆっくり、はらいは末尾を速く書く
+    return strokesFrom([pts], { perPoint: 3, endSlow: e === 'harai' ? 0.5 : (e === 'tome' ? 4 : 1) })[0];
+  });
+}
+
+test('「おれ」の画を、縦長・横長に書いても「はねる」と言われない', () => {
+  for (const ch of ['中', '口', '級', '通', '見']) {
+    for (const [sx, sy] of [[1, 1], [1, 1.25], [1, 0.8]]) {
+      const r = K.judge(writeLikeModel(ch, sx, sy), model[ch], SIZE);
+      const ending = r.messages.filter(m => /とめる|はねる|はらう/.test(m));
+      assert.deepStrictEqual(ending, [], `${ch} (${sx}x${sy})`);
+    }
+  }
+});
+
+test('はねない画をはっきりはねれば、「とめる」と指摘される（木の 2 画目）', () => {
+  const strokes = writeLikeModel('木', 1, 1);
+  const s2 = strokes[1];
+  const last = s2[s2.length - 1];
+  // たて画の終わりで左上へはっきりはねる
+  for (let k = 1; k <= 8; k++) s2.push({ x: last.x - k * 3, y: last.y - k * 3, t: last.t + k * 2 });
+  const r = K.judge(strokes, model['木'], SIZE);
+  assert.ok(r.messages.some(m => m.includes('2かくめは とめる')), r.messages.join('/'));
 });
 
 // ============================================================

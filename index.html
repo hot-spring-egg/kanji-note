@@ -356,6 +356,11 @@
         /** 終筆速度 / 平均速度 がこれ以上なら「はらい」、これ以下なら「とめ」 */
         SWEEP_VELOCITY_RATIO: 0.9,
         STOP_VELOCITY_RATIO: 0.55,
+        /**
+         * 鉤で終わる種別でない画（たて画など）を、それでも「はね」とみなす角度の下限。
+         * 「示」のたて画のように、手本がはっきり鉤を描いているものだけを拾う。
+         */
+        STRONG_HOOK_ANGLE: 100,
         /** 終筆判定を行う最短の画長（点や短い画は対象外） */
         MIN_ENDING_LENGTH: 0.15,
 
@@ -378,6 +383,29 @@
 
       /** kvg:type のうち払いで終わる画（撇・捺・提の系統） */
       var SWEEP_TYPES = '㇒㇓㇏㇇㇋㇀㇊㇙'; // ㇒㇓㇏㇇㇋㇀㇊㇙
+      /**
+       * 「おれ」で終わり、はねることのない画（横折・竪折・横折折・撇折・横折折撇・竪折折）。
+       * 「中」の 2 画目のように折れたあとが短い画は、折れ目を形だけで見ると鉤と区別がつかない。
+       */
+      var FOLD_TYPES = '㇕㇄㇗㇛㇜㇋㇞';
+      /** 鉤で終わる種別（はねの有無は形で決める：「子」の 1 画目のように止める画も含まれる） */
+      var HOOK_TYPES = '㇁㇂㇃㇆㇈㇉㇚㇖㇟';
+      /**
+       * 鉤の種別のうち、KanjiVG が「はねない形」として分けている変種。
+       * ㇟a は「四」「西」「切（七）」「酒（酉）」のように、曲げて止める画に付く。
+       */
+      var NO_HOOK_VARIANTS = ['㇟a'];
+      /**
+       * 形からも種別からも見分けられない画の、字ごとの直し（字 → { 画番号(1始まり): 終筆 }）。
+       * 「子」の 1 画目は止める（「子」「字」「学」などは形から正しく tome になる）が、
+       * 「季」「厚」の手本だけは折れ目が鋭く、欠の 2 画目（はねる）と区別がつかない。
+       */
+      var ENDING_OVERRIDES = {
+        '季': { 6: 'tome' },
+        '厚': { 7: 'tome' },
+      };
+      /** 竪提（「比」の 2 画目、「長」の 6 画目など）。はね・はらいのどちらで書いてもよい */
+      var RISE_TYPE = '㇙';
 
       // 指摘は「おわりは はね だよ」より「はねる」の方が、何をすればよいかがすぐ分かる
       var ENDING_VERB = { tome: 'とめる', hane: 'はねる', harai: 'はらう' };
@@ -598,30 +626,50 @@
 
       /**
        * 手本の 1 画に期待される終筆を決める。
-       * はねは形から（KanjiVG は鉤を実際に描いている）、はらいは kvg:type から判断する。
+       * { ending, alt }：ending が期待する終筆、alt はそれでも正解とみなす別の書き方（無ければ null）。
+       * はねは kvg:type と形の両方から決める。種別だけだと「子」の 1 画目（㇖ だが止める）を、
+       * 形だけだと「中」の 2 画目（㇕ の短い折れ）を取り違えるため。
        */
-      function expectedEnding(points, type) {
+      function expectedEndingInfo(points, type) {
         var head = typeof type === 'string' && type.length ? type.charAt(0) : '';
         // 点（㇔）は「とん」と打つ画で、とめ・はらいの区別を問うても意味がないため対象外
-        if (head === '㇔') return 'none';
-        if (pathLength(points) < CONFIG.MIN_ENDING_LENGTH) return 'none';
-        // はねの有無は手本の形そのもので決める。
-        // kvg:type の鉤系（㇖ など）には、実際には「おれ」で止める画も含まれるため、
-        // 種別ではなく描かれている形を根拠にする（児童に見せる手本と食い違わせない）。
-        if (detectHook(points).hook) return 'hane';
-        if (head && SWEEP_TYPES.indexOf(head) >= 0) return 'harai';
-        return 'tome';
+        if (head === '㇔') return { ending: 'none', alt: null };
+        if (pathLength(points) < CONFIG.MIN_ENDING_LENGTH) return { ending: 'none', alt: null };
+        var sweep = !!head && SWEEP_TYPES.indexOf(head) >= 0;
+        // 折れる画は、はねない（横折折撇 ㇋ のように最後をはらう画だけは はらい）
+        if (head && FOLD_TYPES.indexOf(head) >= 0) return { ending: sweep ? 'harai' : 'tome', alt: null };
+        if (head === RISE_TYPE) return { ending: 'hane', alt: 'harai' };
+        for (var v = 0; v < NO_HOOK_VARIANTS.length; v++) {
+          if (type.indexOf(NO_HOOK_VARIANTS[v]) === 0) return { ending: sweep ? 'harai' : 'tome', alt: null };
+        }
+        var h = detectHook(points);
+        if (!head || HOOK_TYPES.indexOf(head) >= 0) {
+          if (h.hook) return { ending: 'hane', alt: null };
+        } else if (h.hook && h.angle >= CONFIG.STRONG_HOOK_ANGLE) {
+          // 種別は鉤でないが、手本がはっきり鉤を描いている画（「示」「水」のたて画、「予」の 3 画目）
+          return sweep ? { ending: 'harai', alt: 'hane' } : { ending: 'hane', alt: null };
+        }
+        return { ending: sweep ? 'harai' : 'tome', alt: null };
+      }
+
+      function expectedEnding(points, type) {
+        return expectedEndingInfo(points, type).ending;
       }
 
       /**
        * 児童の 1 画の終筆を推定する。
        * はねは形で確実に取れる。とめ／はらいは筆速に頼るため、時刻が無ければ 'unknown'。
        */
-      function detectEnding(points, scale) {
+      function detectEnding(points, scale, type, strictHook) {
         var pts = dedupe(points);
         // 小さく書いた字でも同じ基準で見られるよう、手本に合わせた倍率で長さを測る
         if (pathLength(pts) * (scale || 1) < CONFIG.MIN_ENDING_LENGTH) return { ending: 'none', hook: false };
-        var h = detectHook(pts);
+        // 「おれ」の画では、折れ目そのものが鉤に見えてしまうので、はねの有無は問わない
+        var head = typeof type === 'string' && type.length ? type.charAt(0) : '';
+        var foldStroke = head && FOLD_TYPES.indexOf(head) >= 0;
+        var h = foldStroke ? { hook: false } : detectHook(pts);
+        // はねない画では、ゆるい曲がりまで「はねた」と責めないよう、はっきりした鉤だけを はねとみなす
+        if (h.hook && strictHook && h.angle < CONFIG.STRONG_HOOK_ANGLE) h = { hook: false };
         if (h.hook) return { ending: 'hane', hook: true, angle: h.angle };
 
         // 終筆の速さ（末尾 15% の平均速度 ÷ 全体の平均速度）
@@ -649,9 +697,11 @@
       }
 
       /** 終筆の一致度を 0-1 で返す。判定不能な部分は満点にせず 0.5 の部分点にする。 */
-      function endingScore(expected, actual) {
+      function endingScore(expected, actual, alt) {
         if (expected === 'none') return null;            // 採点対象外（点など短い画）
         if (actual === expected) return 1;
+        if (alt && actual === alt) return 1;             // どちらで書いてもよい画
+        if (actual === 'none') return null;              // 短く書かれて終筆を見分けられない画は採点しない
         if (expected === 'hane') return 0;               // はねの有無は形で確実に分かる
         if (actual === 'hane') return 0;                 // はねてはいけない画をはねた
         if (actual === 'unknown') return 0.5;            // とめ／はらいの区別がつかなかった
@@ -739,21 +789,34 @@
        */
       function buildModelStroke(rawPoints, type) {
         var pts = resample(rawPoints, CONFIG.RESAMPLE_N);
+        var ei = expectedEndingInfo(pts, type);
         return {
           points: pts,
           type: type || '',
           length: pathLength(pts),
-          ending: expectedEnding(pts, type),
+          ending: ei.ending,
+          endingAlt: ei.alt,
           start: pts[0],
           end: pts[pts.length - 1],
         };
       }
 
-      /** 手本全体（交差関係もここで一度だけ計算する） */
-      function buildModel(strokes) {
+      /**
+       * 手本全体（交差関係もここで一度だけ計算する）
+       * @param {Array} strokes 画の配列
+       * @param {string} [char] その字（字ごとの終筆の直しを当てるため）
+       */
+      function buildModel(strokes, char) {
         var built = strokes.map(function (s) {
           return s && s.points ? buildModelStroke(s.points, s.type) : buildModelStroke(s);
         });
+        var fix = char && ENDING_OVERRIDES.hasOwnProperty(char) ? ENDING_OVERRIDES[char] : null;
+        if (fix) {
+          Object.keys(fix).forEach(function (n) {
+            var st = built[Number(n) - 1];
+            if (st) { st.ending = fix[n]; st.endingAlt = null; }
+          });
+        }
         var relations = [];
         for (var i = 0; i < built.length; i++) {
           for (var j = i + 1; j < built.length; j++) {
@@ -889,8 +952,9 @@
           // 終筆
           var es = null;
           if (ms2.ending !== 'none') {
-            var actualEnding = detectEnding(strokesForJudge[i], align.scale);
-            var sc = endingScore(ms2.ending, res.reversed ? 'unknown' : actualEnding.ending);
+            var hookExpected = ms2.ending === 'hane' || ms2.endingAlt === 'hane';
+            var actualEnding = detectEnding(strokesForJudge[i], align.scale, ms2.type, !hookExpected);
+            var sc = endingScore(ms2.ending, res.reversed ? 'unknown' : actualEnding.ending, ms2.endingAlt);
             if (sc !== null) {
               endingSum += sc; endingCount++;
               es = { expected: ms2.ending, actual: actualEnding.ending, score: sc };
@@ -1132,7 +1196,7 @@
       }
 
       /** KanjiVG の SVG テキスト → 判定用の手本モデル */
-      function modelFromKanjiVg(svgText, viewBoxSize) {
+      function modelFromKanjiVg(svgText, viewBoxSize, char) {
         var size = viewBoxSize || 109;
         var raw = extractKanjiVgStrokes(svgText);
         return buildModel(raw.map(function (s) {
@@ -1140,7 +1204,7 @@
             type: s.type,
             points: parsePath(s.d).map(function (p) { return { x: p.x / size, y: p.y / size }; }),
           };
-        }));
+        }), char);
       }
 
       return {
@@ -1206,13 +1270,13 @@
     };
 
     /** {d, type} の配列から採点用の手本モデルを作る */
-    const vgBuildModel = (strokes) => KanjiJudge.buildModel(strokes.map(s => ({
+    const vgBuildModel = (strokes, char) => KanjiJudge.buildModel(strokes.map(s => ({
       type: s.type,
       points: KanjiJudge.parsePath(s.d).map(p => ({
         x: p.x / KANJI_VG.VIEWBOX_SIZE,
         y: p.y / KANJI_VG.VIEWBOX_SIZE,
       })),
-    })));
+    })), char);
 
     /** 漢字 1 文字の手本モデルを取得する */
     const fetchKanjiModel = async (char) => {
@@ -1238,7 +1302,7 @@
         } catch (e) { /* 容量超過は無視 */ }
       }
 
-      const model = vgBuildModel(strokes);
+      const model = vgBuildModel(strokes, char);
       vgModelCache.set(char, model);
       return model;
     };
